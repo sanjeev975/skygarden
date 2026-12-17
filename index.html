@@ -44,15 +44,6 @@
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78);
     }
 
-    .star-btn {
-      transition: transform 0.15s ease, color 0.15s ease, filter 0.15s ease;
-    }
-    .star-btn:hover { transform: scale(1.2); }
-    .star-btn.active {
-      color: #e9d5ff;
-      filter: drop-shadow(0 0 8px rgba(192, 132, 252, 0.85));
-    }
-
     #touch-pad {
       display: none;
     }
@@ -84,6 +75,12 @@
     <span id="music-label">Music On</span>
   </button>
 
+  <!-- Minimal Live Visitor Counter Badge (top-left corner) -->
+  <div id="visitor-badge" class="pointer-events-none fixed left-4 top-4 z-30 flex items-center gap-1.5 rounded-full border border-white/12 bg-black/50 px-3 py-1.5 text-[11px] font-semibold tracking-wide text-zinc-200 backdrop-blur-md">
+    <span class="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]"></span>
+    <span id="visitor-badge-text">v-1</span>
+  </div>
+
   <!-- Minimal Touch Walk Pad (visible only on coarse-pointer / touch devices) -->
   <div id="touch-pad" class="fixed bottom-14 left-4 z-20 flex-col items-center gap-1 opacity-75">
     <button data-dir="forward" aria-label="Walk forward" class="touch-dir flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-zinc-200 backdrop-blur-md active:bg-purple-500/30">▲</button>
@@ -94,27 +91,6 @@
     </div>
   </div>
 
-  <!-- Floating Glassmorphic Rating Card (shown only when a flower is clicked) -->
-  <div id="rating-card" class="rating-card pointer-events-none fixed bottom-6 left-1/2 z-30 w-[calc(100vw-32px)] max-w-sm -translate-x-1/2 translate-y-6 rounded-2xl p-5 opacity-0 transition-all duration-300 sm:bottom-8 sm:left-auto sm:right-8 sm:translate-x-0">
-    <div class="flex items-start justify-between gap-3">
-      <div class="flex items-center gap-2.5">
-        <span id="card-palette-dot" class="h-3 w-3 shrink-0 rounded-full shadow-[0_0_10px_currentColor]"></span>
-        <div>
-          <h2 id="card-title" class="text-sm font-semibold tracking-tight text-white">Astral Astilbe #1</h2>
-          <p id="card-subtitle" class="text-[11px] text-zinc-400">Violet Dusk · Self-rotating</p>
-        </div>
-      </div>
-      <span id="card-saved-badge" class="hidden rounded-full border border-purple-400/30 bg-purple-500/15 px-2 py-0.5 text-[10px] font-medium text-purple-200"></span>
-    </div>
-
-    <!-- 1-5 Star Selector -->
-    <div class="mt-4 flex items-center justify-between">
-      <span class="text-[11px] uppercase tracking-wider text-zinc-400">Rating</span>
-      <div id="star-group" class="flex items-center gap-1.5" role="radiogroup" aria-label="Rate this flower">
-        <button data-star="1" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="1 star">★</button>
-        <button data-star="2" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="2 stars">★</button>
-        <button data-star="3" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="3 stars">★</button>
-        <button data-star="4" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="4 stars">★</button>
   <!-- Floating Glassmorphic Info Card (shown only when a flower is clicked) -->
   <div id="rating-card" class="rating-card pointer-events-none fixed bottom-6 left-1/2 z-30 w-[calc(100vw-32px)] max-w-xs -translate-x-1/2 translate-y-6 rounded-2xl p-5 opacity-0 transition-all duration-300 sm:bottom-8 sm:left-auto sm:right-8 sm:translate-x-0">
     <div class="flex items-center gap-2.5">
@@ -123,6 +99,12 @@
         <h2 id="card-title" class="text-sm font-semibold tracking-tight text-white">Astral Astilbe #1</h2>
         <p id="card-subtitle" class="text-[11px] text-zinc-400">Violet Dusk · Self-rotating</p>
       </div>
+    </div>
+
+    <!-- IP-based Visitor # and Flower Open Count -->
+    <div class="mt-3 flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-[11px]">
+      <span id="card-visitor-no" class="font-medium text-purple-200">Visitor #—</span>
+      <span id="card-open-count" class="text-zinc-300">Opened 1 time</span>
     </div>
 
     <!-- Actions -->
@@ -189,19 +171,6 @@
       'Star Lily',
       'Astilbe Plume'
     ];
-
-    // Ratings persistence
-    const STORAGE_KEY = 'luminaflora_garden_ratings_v1';
-    let ratings = {};
-    try {
-      ratings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    } catch { ratings = {}; }
-
-    function saveRatingsStore() {
-      try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(ratings));
-      } catch {}
-    }
 
     function showToast(msg) {
       const el = document.getElementById('toast');
@@ -1233,16 +1202,107 @@
     // ------------------------------------------------------------------
     // 7. FLOATING FLOWER INFO CARD UI
     // ------------------------------------------------------------------
+    // ------------------------------------------------------------------
+    // 6.8 VISITOR IP NUMBER, ACTIVE COUNT (v-N) & PER-FLOWER OPENS
+    // ------------------------------------------------------------------
+    const VISITOR_STORAGE_KEY = 'luminaflora_visitor_ip_map_v1';
+    const FLOWER_OPENS_KEY = 'luminaflora_flower_opens_v1';
+    const visitorBadgeText = document.getElementById('visitor-badge-text');
+    const cardVisitorNo = document.getElementById('card-visitor-no');
+    const cardOpenCount = document.getElementById('card-open-count');
+
+    let myVisitorNumber = 1;
+    let liveVisitorCount = 1;
+    const activeTabIds = new Map();
+    const myTabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+    function hashStringToNumber(str) {
+      let h = 2166136261;
+      for (let i = 0; i < str.length; i++) {
+        h ^= str.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (Math.abs(h) % 9000) + 100;
+    }
+
+    function updateVisitorBadge() {
+      const now = Date.now();
+      for (const [id, ts] of activeTabIds.entries()) {
+        if (now - ts > 15000) activeTabIds.delete(id);
+      }
+      liveVisitorCount = Math.max(1, activeTabIds.size);
+      visitorBadgeText.textContent = `v-${liveVisitorCount}`;
+    }
+
+    activeTabIds.set(myTabId, Date.now());
+    updateVisitorBadge();
+
+    if ('BroadcastChannel' in window) {
+      const channel = new BroadcastChannel('luminaflora_presence');
+      const announce = () => {
+        activeTabIds.set(myTabId, Date.now());
+        channel.postMessage({ type: 'heartbeat', tabId: myTabId, ts: Date.now() });
+        updateVisitorBadge();
+      };
+      channel.onmessage = (e) => {
+        if (e.data && e.data.tabId) {
+          activeTabIds.set(e.data.tabId, Date.now());
+          updateVisitorBadge();
+        }
+      };
+      announce();
+      setInterval(announce, 5000);
+    }
+
+    async function resolveIpVisitorNumber() {
+      try {
+        const res = await fetch('https://api.ipify.org?format=json');
+        const data = await res.json();
+        if (data && data.ip) {
+          const map = JSON.parse(localStorage.getItem(VISITOR_STORAGE_KEY) || '{}');
+          if (!map[data.ip]) {
+            map[data.ip] = hashStringToNumber(data.ip);
+            localStorage.setItem(VISITOR_STORAGE_KEY, JSON.stringify(map));
+          }
+          myVisitorNumber = map[data.ip];
+          return;
+        }
+      } catch (_) {
+        // Offline / blocked fallback: deterministic local visitor number
+      }
+      let fallback = localStorage.getItem('luminaflora_local_visitor_no');
+      if (!fallback) {
+        fallback = String(hashStringToNumber(navigator.userAgent + '-' + Date.now()));
+        localStorage.setItem('luminaflora_local_visitor_no', fallback);
+      }
+      myVisitorNumber = Number(fallback);
+    }
+    resolveIpVisitorNumber();
+
+    function recordFlowerOpen(flowerId) {
+      try {
+        const opens = JSON.parse(localStorage.getItem(FLOWER_OPENS_KEY) || '{}');
+        opens[flowerId] = (opens[flowerId] || 0) + 1;
+        localStorage.setItem(FLOWER_OPENS_KEY, JSON.stringify(opens));
+        return opens[flowerId];
+      } catch (_) {
+        return 1;
+      }
+    }
+
     const ratingCard = document.getElementById('rating-card');
     const cardTitle = document.getElementById('card-title');
     const cardSubtitle = document.getElementById('card-subtitle');
     const cardPaletteDot = document.getElementById('card-palette-dot');
 
     function openRatingCard(flower) {
+      const openCount = recordFlowerOpen(flower.id);
       cardTitle.textContent = flower.name;
       cardSubtitle.textContent = `${flower.palette.hindi} · Drag to orbit 360°`;
       cardPaletteDot.style.backgroundColor = flower.palette.dot;
       cardPaletteDot.style.color = flower.palette.dot;
+      cardVisitorNo.textContent = `Visitor #${myVisitorNumber}`;
+      cardOpenCount.textContent = `Opened ${openCount} ${openCount === 1 ? 'time' : 'times'}`;
 
       ratingCard.classList.remove('pointer-events-none', 'opacity-0', 'translate-y-6');
       ratingCard.classList.add('opacity-100', 'translate-y-0');
