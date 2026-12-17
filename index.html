@@ -134,6 +134,9 @@
     import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
     import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
+    import { getAuth, signInAnonymously, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
+    import { getFirestore, doc, setDoc, updateDoc, increment, onSnapshot, collection } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
     // ------------------------------------------------------------------
     // 1. DETERMINISTIC PRNG & BOTANICAL PALETTES (Tamed, Rich Glow)
@@ -1213,8 +1216,11 @@
 
     let myVisitorNumber = 1;
     let liveVisitorCount = 1;
-    const activeTabIds = new Map();
     const myTabId = `tab-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    let db = null;
+    let authUser = null;
+    const appId = typeof __app_id !== 'undefined' ? __app_id : 'luminaflora-garden';
+    const cloudFlowerOpens = {};
 
     function hashStringToNumber(str) {
       let h = 2166136261;
@@ -1225,34 +1231,76 @@
       return (Math.abs(h) % 9000) + 100;
     }
 
-    function updateVisitorBadge() {
-      const now = Date.now();
-      for (const [id, ts] of activeTabIds.entries()) {
-        if (now - ts > 15000) activeTabIds.delete(id);
-      }
-      liveVisitorCount = Math.max(1, activeTabIds.size);
+    function renderVisitorBadge(count) {
+      liveVisitorCount = Math.max(1, count);
       visitorBadgeText.textContent = `v-${liveVisitorCount}`;
     }
 
-    activeTabIds.set(myTabId, Date.now());
-    updateVisitorBadge();
+    renderVisitorBadge(1);
 
-    if ('BroadcastChannel' in window) {
-      const channel = new BroadcastChannel('luminaflora_presence');
-      const announce = () => {
-        activeTabIds.set(myTabId, Date.now());
-        channel.postMessage({ type: 'heartbeat', tabId: myTabId, ts: Date.now() });
-        updateVisitorBadge();
-      };
-      channel.onmessage = (e) => {
-        if (e.data && e.data.tabId) {
-          activeTabIds.set(e.data.tabId, Date.now());
-          updateVisitorBadge();
+    async function initCloudPresence() {
+      try {
+        if (typeof __firebase_config === 'undefined') return;
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        db = getFirestore(app);
+
+        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
         }
-      };
-      announce();
-      setInterval(announce, 5000);
+        authUser = auth.currentUser;
+        if (!authUser) return;
+
+        const sessionId = authUser.uid + '_' + myTabId;
+        const presenceDoc = doc(db, 'artifacts', appId, 'public', 'data', 'presence', sessionId);
+        const presenceCol = collection(db, 'artifacts', appId, 'public', 'data', 'presence');
+        const flowerStatsCol = collection(db, 'artifacts', appId, 'public', 'data', 'flowerStats');
+
+        const sendHeartbeat = () => {
+          if (!authUser) return;
+          setDoc(presenceDoc, {
+            visitorNo: myVisitorNumber,
+            lastSeen: Date.now()
+          }, { merge: true }).catch(() => {});
+        };
+
+        // Keep presence fresh across devices every 10s
+        sendHeartbeat();
+        setInterval(sendHeartbeat, 10000);
+
+        // Listen to all active visitors across devices & networks
+        onSnapshot(presenceCol, (snap) => {
+          const now = Date.now();
+          let activeCount = 0;
+          snap.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data && typeof data.lastSeen === 'number' && now - data.lastSeen < 35000) {
+              activeCount++;
+            }
+          });
+          renderVisitorBadge(activeCount);
+        }, () => {
+          renderVisitorBadge(1);
+        });
+
+        // Listen to live shared flower open counts
+        onSnapshot(flowerStatsCol, (snap) => {
+          snap.forEach((docSnap) => {
+            const data = docSnap.data();
+            if (data && typeof data.opens === 'number') {
+              cloudFlowerOpens[docSnap.id] = data.opens;
+            }
+          });
+        }, () => {});
+      } catch (_) {
+        // Fallback silently to local count if cloud config is unavailable
+      }
     }
+
+    initCloudPresence();
 
     async function resolveIpVisitorNumber() {
       try {
@@ -1280,14 +1328,25 @@
     resolveIpVisitorNumber();
 
     function recordFlowerOpen(flowerId) {
+      let localCount = 1;
       try {
         const opens = JSON.parse(localStorage.getItem(FLOWER_OPENS_KEY) || '{}');
         opens[flowerId] = (opens[flowerId] || 0) + 1;
         localStorage.setItem(FLOWER_OPENS_KEY, JSON.stringify(opens));
-        return opens[flowerId];
+        localCount = opens[flowerId];
       } catch (_) {
-        return 1;
+        localCount = 1;
       }
+
+      if (db && authUser) {
+        const statRef = doc(db, 'artifacts', appId, 'public', 'data', 'flowerStats', flowerId);
+        setDoc(statRef, { opens: increment(1) }, { merge: true }).catch(() => {});
+        const nextCloud = (cloudFlowerOpens[flowerId] || 0) + 1;
+        cloudFlowerOpens[flowerId] = nextCloud;
+        return Math.max(nextCloud, localCount);
+      }
+
+      return localCount;
     }
 
     const ratingCard = document.getElementById('rating-card');
