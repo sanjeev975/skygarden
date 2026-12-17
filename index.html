@@ -1240,8 +1240,15 @@
 
     async function initCloudPresence() {
       try {
-        if (typeof __firebase_config === 'undefined') return;
-        const firebaseConfig = JSON.parse(__firebase_config);
+        const firebaseConfig = {
+          apiKey: "AIzaSyBzqXi_0B9E0FgH2i9h9Jm64xhHrgVyask",
+          authDomain: "skygarden-17c73.firebaseapp.com",
+          projectId: "skygarden-17c73",
+          storageBucket: "skygarden-17c73.firebasestorage.app",
+          messagingSenderId: "262486743491",
+          appId: "1:262486743491:web:6468d9d3d231748e5b8576",
+          measurementId: "G-499ZNVNNKS"
+        };
         const app = initializeApp(firebaseConfig);
         const auth = getAuth(app);
         db = getFirestore(app);
