@@ -1,0 +1,1373 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>LuminaFlora Garden</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      color: #f4f4f5;
+      user-select: none;
+    }
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      cursor: grab;
+    }
+    #canvas-container.dragging { cursor: grabbing; }
+    #canvas-container.hovering-flower { cursor: pointer; }
+    #canvas-container canvas {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      touch-action: none;
+    }
+
+    .rating-card {
+      background: rgba(10, 10, 16, 0.72);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.78);
+    }
+
+    .star-btn {
+      transition: transform 0.15s ease, color 0.15s ease, filter 0.15s ease;
+    }
+    .star-btn:hover { transform: scale(1.2); }
+    .star-btn.active {
+      color: #e9d5ff;
+      filter: drop-shadow(0 0 8px rgba(192, 132, 252, 0.85));
+    }
+
+    #touch-pad {
+      display: none;
+    }
+    @media (hover: none) and (pointer: coarse) {
+      #touch-pad { display: flex; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Full-Viewport 3D Garden Canvas -->
+  <div id="canvas-container"></div>
+
+  <!-- Minimal Unobtrusive Bottom-Center Hint -->
+  <div id="walk-hint" class="pointer-events-none fixed bottom-4 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-white/10 bg-black/45 px-4 py-1.5 text-[11px] tracking-wide text-zinc-400 backdrop-blur-md transition-opacity duration-500">
+    WASD / Arrows to walk · Drag to look / orbit 360° · Click a flower to bloom
+  </div>
+
+  <!-- Minimal Ambient Music Toggle (top-right corner) -->
+  <button id="btn-music" aria-label="Toggle ambient music" aria-pressed="true" class="fixed right-4 top-4 z-30 flex items-center gap-2 rounded-full border border-purple-400/40 bg-purple-500/15 px-3.5 py-2 text-[11px] font-medium text-white backdrop-blur-md transition hover:border-purple-400/60 hover:bg-purple-500/25">
+    <span id="music-icon" class="inline-block h-2 w-2 rounded-full bg-purple-400 shadow-[0_0_8px_rgba(192,132,252,0.9)] transition-all"></span>
+    <span id="music-label">Music On</span>
+  </button>
+
+  <!-- Minimal Touch Walk Pad (visible only on coarse-pointer / touch devices) -->
+  <div id="touch-pad" class="fixed bottom-14 left-4 z-20 flex-col items-center gap-1 opacity-75">
+    <button data-dir="forward" aria-label="Walk forward" class="touch-dir flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-zinc-200 backdrop-blur-md active:bg-purple-500/30">▲</button>
+    <div class="flex gap-1">
+      <button data-dir="left" aria-label="Walk left" class="touch-dir flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-zinc-200 backdrop-blur-md active:bg-purple-500/30">◀</button>
+      <button data-dir="backward" aria-label="Walk backward" class="touch-dir flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-zinc-200 backdrop-blur-md active:bg-purple-500/30">▼</button>
+      <button data-dir="right" aria-label="Walk right" class="touch-dir flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/50 text-zinc-200 backdrop-blur-md active:bg-purple-500/30">▶</button>
+    </div>
+  </div>
+
+  <!-- Floating Glassmorphic Rating Card (shown only when a flower is clicked) -->
+  <div id="rating-card" class="rating-card pointer-events-none fixed bottom-6 left-1/2 z-30 w-[calc(100vw-32px)] max-w-sm -translate-x-1/2 translate-y-6 rounded-2xl p-5 opacity-0 transition-all duration-300 sm:bottom-8 sm:left-auto sm:right-8 sm:translate-x-0">
+    <div class="flex items-start justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span id="card-palette-dot" class="h-3 w-3 shrink-0 rounded-full shadow-[0_0_10px_currentColor]"></span>
+        <div>
+          <h2 id="card-title" class="text-sm font-semibold tracking-tight text-white">Astral Astilbe #1</h2>
+          <p id="card-subtitle" class="text-[11px] text-zinc-400">Violet Dusk · Self-rotating</p>
+        </div>
+      </div>
+      <span id="card-saved-badge" class="hidden rounded-full border border-purple-400/30 bg-purple-500/15 px-2 py-0.5 text-[10px] font-medium text-purple-200"></span>
+    </div>
+
+    <!-- 1-5 Star Selector -->
+    <div class="mt-4 flex items-center justify-between">
+      <span class="text-[11px] uppercase tracking-wider text-zinc-400">Rating</span>
+      <div id="star-group" class="flex items-center gap-1.5" role="radiogroup" aria-label="Rate this flower">
+        <button data-star="1" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="1 star">★</button>
+        <button data-star="2" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="2 stars">★</button>
+        <button data-star="3" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="3 stars">★</button>
+        <button data-star="4" class="star-btn text-xl text-zinc-600 focus:outline-none" aria-label="4 stars">★</button>
+  <!-- Floating Glassmorphic Info Card (shown only when a flower is clicked) -->
+  <div id="rating-card" class="rating-card pointer-events-none fixed bottom-6 left-1/2 z-30 w-[calc(100vw-32px)] max-w-xs -translate-x-1/2 translate-y-6 rounded-2xl p-5 opacity-0 transition-all duration-300 sm:bottom-8 sm:left-auto sm:right-8 sm:translate-x-0">
+    <div class="flex items-center gap-2.5">
+      <span id="card-palette-dot" class="h-3 w-3 shrink-0 rounded-full shadow-[0_0_10px_currentColor]"></span>
+      <div>
+        <h2 id="card-title" class="text-sm font-semibold tracking-tight text-white">Astral Astilbe #1</h2>
+        <p id="card-subtitle" class="text-[11px] text-zinc-400">Violet Dusk · Self-rotating</p>
+      </div>
+    </div>
+
+    <!-- Actions -->
+    <div class="mt-4 flex items-center gap-2">
+      <button id="btn-replay-bloom" class="flex-1 rounded-xl border border-purple-400/30 bg-purple-500/15 px-3 py-2 text-xs font-medium text-purple-200 transition hover:bg-purple-500/25">
+        Replay Bloom
+      </button>
+      <button id="btn-back-walk" class="flex-1 rounded-xl border border-white/12 bg-white/5 px-3 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10">
+        Back
+      </button>
+    </div>
+  </div>
+
+  <!-- Subtle WebGL Context-Lost Fallback -->
+  <div id="webgl-lost" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/95 p-6 text-center">
+    <div class="rating-card max-w-sm rounded-2xl p-6">
+      <p class="text-sm font-medium text-white">WebGL context was paused by the browser.</p>
+      <button onclick="window.location.reload()" class="mt-4 rounded-xl bg-purple-600 px-4 py-2 text-xs font-medium text-white hover:bg-purple-500">Reload Garden</button>
+    </div>
+  </div>
+
+  <!-- Subtle Saved Toast -->
+  <div id="toast" class="pointer-events-none fixed left-1/2 top-5 z-40 -translate-x-1/2 rounded-full border border-purple-400/30 bg-zinc-950/85 px-3.5 py-1 text-[11px] font-medium text-purple-100 opacity-0 backdrop-blur-md transition-opacity duration-200"></div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+    import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+    import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+    // ------------------------------------------------------------------
+    // 1. DETERMINISTIC PRNG & BOTANICAL PALETTES (Tamed, Rich Glow)
+    // ------------------------------------------------------------------
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    function mulberry32(a) {
+      return function () {
+        let t = (a += 0x6D2B79F5);
+        t = Math.imul(t ^ (t >>> 15), t | 1);
+        t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    }
+
+    function gaussianRand(rand) {
+      let u = 0, v = 0;
+      while (u === 0) u = rand();
+      while (v === 0) v = rand();
+      return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+    }
+
+    const PALETTES = [
+      { name: 'Velvet Rose', species: 'gulaab', label: 'Gulaab', hindi: 'गुलाब · Rose', outer: '#4a071c', mid: '#be123c', high: '#fda4af', edge: '#fde68a', dot: '#fb7185' },
+      { name: 'Sacred Lotus', species: 'lotus', label: 'Lotus', hindi: 'कमल · Kamal', outer: '#4a123d', mid: '#db2777', high: '#fbcfe8', edge: '#fef08a', dot: '#f472b6' },
+      { name: 'Pearl Lily', species: 'lily', label: 'Star Lily', hindi: 'चमेली · Lily', outer: '#0a334a', mid: '#0891b2', high: '#a5f3fc', edge: '#e0f2fe', dot: '#22d3ee' },
+      { name: 'Violet Dusk', species: 'astilbe', label: 'Astilbe Plume', hindi: 'रात्रि मंजर · Plume', outer: '#2c125c', mid: '#7c4dff', high: '#c4b5fd', edge: '#e9d5ff', dot: '#a78bfa' },
+      { name: 'Crimson Gulaab', species: 'gulaab', label: 'Gulaab', hindi: 'लाल गुलाब · Crimson Rose', outer: '#3f0514', mid: '#e11d48', high: '#fecdd3', edge: '#fcd34d', dot: '#f43f5e' },
+      { name: 'Lavender Lotus', species: 'lotus', label: 'Lotus', hindi: 'नीलकमल · Lavender Lotus', outer: '#2e1065', mid: '#9333ea', high: '#e9d5ff', edge: '#fef08a', dot: '#c084fc' }
+    ];
+
+    const SPECIES = [
+      'Gulaab',
+      'Lotus',
+      'Star Lily',
+      'Astilbe Plume'
+    ];
+
+    // Ratings persistence
+    const STORAGE_KEY = 'luminaflora_garden_ratings_v1';
+    let ratings = {};
+    try {
+      ratings = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    } catch { ratings = {}; }
+
+    function saveRatingsStore() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(ratings));
+      } catch {}
+    }
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.style.opacity = '1';
+      clearTimeout(el._t);
+      el._t = setTimeout(() => { el.style.opacity = '0'; }, 1800);
+    }
+
+    // ------------------------------------------------------------------
+    // 2. THREE.JS SCENE, RENDERER, BLOOM & CONSTANTS
+    // ------------------------------------------------------------------
+    const EYE_HEIGHT = 2.0;
+    const GARDEN_RADIUS = 64;
+
+    const container = document.getElementById('canvas-container');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+    scene.fog = new THREE.FogExp2(0x000000, 0.012);
+
+    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 220);
+    camera.position.set(0, EYE_HEIGHT, 24);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.0;
+    container.appendChild(renderer.domElement);
+
+    renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      document.getElementById('webgl-lost').classList.remove('hidden');
+      document.getElementById('webgl-lost').classList.add('flex');
+    });
+
+    const composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    const bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(window.innerWidth, window.innerHeight),
+      0.48,
+      0.55,
+      0.28
+    );
+    composer.addPass(bloomPass);
+
+    // ------------------------------------------------------------------
+    // 3. CUSTOM GLSL SHADERS (Kali -> Full Bloom Unfurling + Halo Stars)
+    // ------------------------------------------------------------------
+    const flowerVertexShader = /* glsl */ `
+      attribute float aSize;
+      attribute float aHeightNorm;
+      attribute float aPhase;
+      attribute float aColorMix;
+      attribute float aIsBud;
+      attribute vec3 aBloomPos;
+
+      uniform float uTime;
+      uniform float uBloom;
+      uniform float uHover;
+      uniform float uPixelRatio;
+      uniform float uSwayScale;
+
+      varying float vAlpha;
+      varying float vColorMix;
+      varying float vIsBud;
+
+      void main() {
+        // Staggered organic opening: outer/lower layers open first, inner core opens last
+        float delay = aPhase * 0.28;
+        float localBloom = smoothstep(delay, min(1.0, delay + 0.72), uBloom);
+        float ease = localBloom * localBloom * (3.0 - 2.0 * localBloom);
+
+        // Morph smoothly from tight closed kali (position) to full bloom (aBloomPos)
+        vec3 pos = mix(position, aBloomPos, ease);
+
+        // Subtle organic wind sway anchored at stem base
+        float mask = pow(clamp(aHeightNorm, 0.0, 1.0), 1.35);
+        pos.x += sin(uTime * 0.72 + aHeightNorm * 2.1 + aPhase) * 0.12 * uSwayScale * mask;
+        pos.z += cos(uTime * 0.58 + aHeightNorm * 1.8 + aPhase * 1.2) * 0.10 * uSwayScale * mask;
+
+        float twinkle = 0.86 + 0.14 * sin(uTime * 1.9 + aPhase * 16.0);
+        // Calm dormant kali glow while walking; richer luminosity when zoomed out & blooming
+        float bloomBoost = mix(0.68, 1.05, ease);
+        float baseAlpha = aIsBud > 0.5 ? 0.58 : mix(0.24, 0.42, aColorMix);
+        vAlpha = baseAlpha * bloomBoost * twinkle * (1.0 + uHover * 0.22);
+        vColorMix = clamp(aColorMix + ease * 0.12 + uHover * 0.1, 0.0, 1.0);
+        vIsBud = aIsBud;
+
+        vec4 mv = modelViewMatrix * vec4(pos, 1.0);
+        gl_PointSize = aSize * uPixelRatio * (0.92 + ease * 0.22 + uHover * 0.1) * (20.0 / max(-mv.z, 1.0));
+        gl_Position = projectionMatrix * mv;
+      }
+    `;
+
+    const flowerFragmentShader = /* glsl */ `
+      uniform vec3 uColorOuter;
+      uniform vec3 uColorMid;
+      uniform vec3 uColorHigh;
+
+      varying float vAlpha;
+      varying float vColorMix;
+      varying float vIsBud;
+
+      void main() {
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv);
+        if (d > 0.5) discard;
+
+        float soft = smoothstep(0.5, 0.0, d);
+        float glow = pow(soft, vIsBud > 0.5 ? 1.8 : 2.4);
+
+        vec3 col = mix(uColorOuter, uColorMid, smoothstep(0.0, 0.55, vColorMix));
+        col = mix(col, uColorHigh, smoothstep(0.45, 1.0, vColorMix + soft * 0.2));
+
+        // Golden-warm tint at center buds / stamens
+        if (vIsBud > 0.5) {
+          col = mix(col, vec3(1.0, 0.92, 0.68), soft * 0.42);
+        }
+
+        gl_FragColor = vec4(col, glow * vAlpha);
+      }
+    `;
+
+    const lineVertexShader = /* glsl */ `
+      attribute float aHeightNorm;
+      attribute float aPhase;
+      attribute vec3 aBloomPos;
+
+      uniform float uTime;
+      uniform float uBloom;
+      uniform float uSwayScale;
+      varying float vHeight;
+      void main() {
+        float delay = aPhase * 0.22;
+        float localBloom = smoothstep(delay, min(1.0, delay + 0.78), uBloom);
+        float ease = localBloom * localBloom * (3.0 - 2.0 * localBloom);
+        vec3 pos = mix(position, aBloomPos, ease);
+
+        float mask = pow(clamp(aHeightNorm, 0.0, 1.0), 1.35);
+        pos.x += sin(uTime * 0.72 + aHeightNorm * 2.1) * 0.12 * uSwayScale * mask;
+        pos.z += cos(uTime * 0.58 + aHeightNorm * 1.8) * 0.10 * uSwayScale * mask;
+        vHeight = aHeightNorm;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+      }
+    `;
+
+    const lineFragmentShader = /* glsl */ `
+      uniform vec3 uColorMid;
+      uniform float uHover;
+      uniform float uBloom;
+      varying float vHeight;
+      void main() {
+        vec3 col = mix(vec3(0.16, 0.28, 0.18), uColorMid, smoothstep(0.25, 0.85, vHeight));
+        float alpha = (0.16 + uBloom * 0.1 + uHover * 0.12) * (1.0 - vHeight * 0.25);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+
+    // Twinkling Celestial Star Halo shader (fades in only when zoomed out on selected flower)
+    const starHaloVertexShader = /* glsl */ `
+      attribute float aSize;
+      attribute float aPhase;
+      uniform float uTime;
+      uniform float uOpacity;
+      uniform float uPixelRatio;
+      varying float vTwinkle;
+      void main() {
+        vTwinkle = 0.55 + 0.45 * sin(uTime * 2.6 + aPhase * 18.0);
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * uPixelRatio * vTwinkle * (24.0 / max(-mv.z, 1.0));
+        gl_Position = projectionMatrix * mv;
+      }
+    `;
+
+    const starHaloFragmentShader = /* glsl */ `
+      uniform float uOpacity;
+      varying float vTwinkle;
+      void main() {
+        vec2 uv = gl_PointCoord - vec2(0.5);
+        float d = length(uv);
+        if (d > 0.5) discard;
+        // Soft 4-point sparkle cross + radial core
+        float core = pow(smoothstep(0.5, 0.0, d), 2.8);
+        float crossH = smoothstep(0.08, 0.0, abs(uv.y)) * smoothstep(0.48, 0.0, abs(uv.x));
+        float crossV = smoothstep(0.08, 0.0, abs(uv.x)) * smoothstep(0.48, 0.0, abs(uv.y));
+        float glow = clamp(core + (crossH + crossV) * 0.45, 0.0, 1.0);
+        vec3 col = mix(vec3(0.85, 0.82, 1.0), vec3(1.0, 0.96, 0.86), core);
+        gl_FragColor = vec4(col, glow * vTwinkle * uOpacity);
+      }
+    `;
+
+    // ------------------------------------------------------------------
+    // 4. PROCEDURAL SPECIES FACTORY (Kali → Full Bloom Positions)
+    // ------------------------------------------------------------------
+    function createStarHalo(totalH, seed) {
+      const rand = mulberry32(seed + 777);
+      const count = 140;
+      const pos = new Float32Array(count * 3);
+      const sizes = new Float32Array(count);
+      const phases = new Float32Array(count);
+
+      for (let i = 0; i < count; i++) {
+        const theta = rand() * Math.PI * 2;
+        const phi = Math.acos(2 * rand() - 1);
+        const radius = 2.6 + rand() * 3.8;
+        pos[i * 3] = Math.sin(phi) * Math.cos(theta) * radius;
+        pos[i * 3 + 1] = totalH * 0.62 + Math.cos(phi) * radius * 0.72;
+        pos[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * radius;
+        sizes[i] = 1.6 + Math.pow(rand(), 2.2) * 3.6;
+        phases[i] = rand();
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+      geo.setAttribute('aPhase', new THREE.BufferAttribute(phases, 1));
+      const mat = new THREE.ShaderMaterial({
+        vertexShader: starHaloVertexShader,
+        fragmentShader: starHaloFragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uOpacity: { value: 0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) }
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.visible = false;
+      return { pts, mat };
+    }
+
+    function pushPoint(arr, kaliArr, bloomArr, metaArr, kx, ky, kz, bx, by, bz, size, hNorm, phase, cMix, isBud) {
+      kaliArr.push(kx, ky, kz);
+      bloomArr.push(bx, by, bz);
+      metaArr.sizes.push(size);
+      metaArr.heights.push(hNorm);
+      metaArr.phases.push(phase);
+      metaArr.colorMixes.push(cMix);
+      metaArr.isBuds.push(isBud);
+    }
+
+    function createFlower(meta) {
+      const rand = mulberry32(meta.seed);
+      const group = new THREE.Group();
+      group.position.set(meta.x, 0, meta.z);
+
+      const totalH = meta.height;
+      const headY = totalH * 0.72;
+      const species = meta.palette.species || 'astilbe';
+
+      const lineKali = [];
+      const lineBloom = [];
+      const lineHeights = [];
+      const linePhases = [];
+
+      const ptKali = [];
+      const ptBloom = [];
+      const ptMeta = { sizes: [], heights: [], phases: [], colorMixes: [], isBuds: [] };
+
+      // 1. Common curved tapering stem anchored at y = 0
+      const stemSegs = 16;
+      const stemTopY = species === 'astilbe' ? totalH * 0.96 : headY;
+      for (let i = 0; i < stemSegs; i++) {
+        const t0 = i / stemSegs;
+        const t1 = (i + 1) / stemSegs;
+        const y0 = t0 * stemTopY;
+        const y1 = t1 * stemTopY;
+        const x0 = Math.sin(t0 * 2.1) * 0.05;
+        const x1 = Math.sin(t1 * 2.1) * 0.05;
+        lineKali.push(x0, y0, 0, x1, y1, 0);
+        lineBloom.push(x0, y0, 0, x1, y1, 0);
+        lineHeights.push(t0, t1);
+        linePhases.push(0, 0);
+      }
+
+      const stemTopX = Math.sin(2.1) * 0.05;
+
+      // 2. Species-specific Kali -> Full Bloom geometry
+      if (species === 'gulaab') {
+        // Gulaab (Rose): Spiral phyllotaxis cupped petals unfurling outward
+        const petalCount = 26;
+        const goldenAngle = 2.3999632297;
+        for (let p = 0; p < petalCount; p++) {
+          const norm = p / (petalCount - 1); // 0 = inner, 1 = outer
+          const angle = p * goldenAngle;
+          const phase = 1.0 - norm; // outer petals open first
+          const petalLen = 0.55 + norm * 1.15;
+          const petalWidth = 0.35 + norm * 0.52;
+
+          // Wireframe rib
+          const steps = 6;
+          for (let s = 0; s < steps; s++) {
+            const u0 = s / steps;
+            const u1 = (s + 1) / steps;
+            const kr0 = 0.05 + u0 * 0.24 * (0.4 + norm * 0.6);
+            const ky0 = headY + u0 * (0.95 - norm * 0.25);
+            const kr1 = 0.05 + u1 * 0.24 * (0.4 + norm * 0.6);
+            const ky1 = headY + u1 * (0.95 - norm * 0.25);
+
+            const tiltOpen = 0.22 + norm * 1.15;
+            const br0 = 0.06 + u0 * petalLen * Math.sin(tiltOpen);
+            const by0 = headY + u0 * petalLen * Math.cos(tiltOpen) - Math.pow(u0, 2) * 0.22 * norm;
+            const br1 = 0.06 + u1 * petalLen * Math.sin(tiltOpen);
+            const by1 = headY + u1 * petalLen * Math.cos(tiltOpen) - Math.pow(u1, 2) * 0.22 * norm;
+
+            lineKali.push(
+              stemTopX + Math.cos(angle) * kr0, ky0, Math.sin(angle) * kr0,
+              stemTopX + Math.cos(angle) * kr1, ky1, Math.sin(angle) * kr1
+            );
+            lineBloom.push(
+              stemTopX + Math.cos(angle) * br0, by0, Math.sin(angle) * br0,
+              stemTopX + Math.cos(angle) * br1, by1, Math.sin(angle) * br1
+            );
+            lineHeights.push(0.75 + u0 * 0.2, 0.75 + u1 * 0.2);
+            linePhases.push(phase, phase);
+          }
+
+          // Dense cupped petal dots
+          const dotsPerPetal = 75;
+          for (let d = 0; d < dotsPerPetal; d++) {
+            const u = Math.pow(rand(), 0.75);
+            const v = (rand() - 0.5) * 2.0; // -1 to 1 across width
+            const widthShape = Math.sin(u * Math.PI * 0.92);
+            const sideOffset = v * widthShape;
+
+            // Kali (tightly furled pointed rosebud)
+            const kAngle = angle + sideOffset * 0.35;
+            const kR = 0.06 + u * 0.26 * (0.45 + norm * 0.55) + Math.abs(v) * 0.04;
+            const kY = headY + u * (1.05 - norm * 0.22);
+
+            // Full bloom (cupped spiraled rose petal)
+            const bAngle = angle + sideOffset * (0.38 + 0.15 * norm);
+            const tiltOpen = 0.20 + norm * 1.18 + Math.pow(u, 2.0) * 0.26 * norm;
+            const bR = 0.08 + u * petalLen * Math.sin(tiltOpen) + (1 - Math.abs(v)) * 0.05;
+            const bY = headY + u * petalLen * Math.cos(tiltOpen) - Math.pow(sideOffset, 2) * 0.12 * u;
+
+            const isEdge = Math.abs(v) > 0.78 || u > 0.88;
+            pushPoint(
+              null, ptKali, ptBloom, ptMeta,
+              stemTopX + Math.cos(kAngle) * kR, kY, Math.sin(kAngle) * kR,
+              stemTopX + Math.cos(bAngle) * bR, bY, Math.sin(bAngle) * bR,
+              1.6 + rand() * 1.9, 0.7 + u * 0.3, phase, 0.25 + u * 0.6 + norm * 0.15, isEdge ? 1.0 : 0.0
+            );
+          }
+        }
+      } else if (species === 'lotus') {
+        // Lotus (Kamal): 3 staggered concentric tiers + golden seed-pod core
+        const tiers = [
+          { count: 8, len: 1.85, tilt: 1.38, width: 0.48, phase: 0.0 },
+          { count: 8, len: 1.48, tilt: 0.96, width: 0.42, phase: 0.35 },
+          { count: 6, len: 1.08, tilt: 0.54, width: 0.36, phase: 0.68 }
+        ];
+        tiers.forEach((tier, tIdx) => {
+          for (let p = 0; p < tier.count; p++) {
+            const angle = (p / tier.count) * Math.PI * 2 + tIdx * (Math.PI / tier.count);
+            const dots = 90;
+            for (let d = 0; d < dots; d++) {
+              const u = Math.pow(rand(), 0.72);
+              const v = (rand() - 0.5) * 2.0;
+              const profile = Math.sin(u * Math.PI) * (1.0 - u * 0.18);
+              const w = v * profile * tier.width;
+
+              // Kali: sleek upward teardrop bud
+              const kAngle = angle + v * 0.22 * profile;
+              const kR = 0.05 + Math.sin(u * Math.PI) * (0.28 + (2 - tIdx) * 0.12);
+              const kY = headY + u * (1.28 - tIdx * 0.1);
+
+              // Bloom: wide graceful tiered petal
+              const bR = 0.08 + u * tier.len * Math.sin(tier.tilt);
+              const bY = headY + u * tier.len * Math.cos(tier.tilt) + Math.pow(v, 2) * 0.14 * u;
+              const bx = stemTopX + Math.cos(angle) * bR - Math.sin(angle) * w;
+              const bz = Math.sin(angle) * bR + Math.cos(angle) * w;
+
+              pushPoint(
+                null, ptKali, ptBloom, ptMeta,
+                stemTopX + Math.cos(kAngle) * kR, kY, Math.sin(kAngle) * kR,
+                bx, bY, bz,
+                1.7 + rand() * 1.9, 0.72 + u * 0.28, tier.phase, 0.2 + u * 0.72, u > 0.9 ? 1.0 : 0.0
+              );
+            }
+          }
+        });
+        // Luminous golden seed-pod core
+        for (let s = 0; s < 120; s++) {
+          const a = rand() * Math.PI * 2;
+          const r = 0.06 + rand() * 0.34;
+          const yOff = 0.12 + rand() * 0.28;
+          pushPoint(
+            null, ptKali, ptBloom, ptMeta,
+            stemTopX + Math.cos(a) * r * 0.35, headY + yOff, Math.sin(a) * r * 0.35,
+            stemTopX + Math.cos(a) * r, headY + yOff + 0.12, Math.sin(a) * r,
+            2.1 + rand() * 1.4, 0.85, 0.75, 0.95, 1.0
+          );
+        }
+      } else if (species === 'lily') {
+        // Star Lily (Chameli): 6 elongated lance-shaped sweeping petals + stamens
+        const petalCount = 6;
+        for (let p = 0; p < petalCount; p++) {
+          const angle = (p / petalCount) * Math.PI * 2;
+          const len = 2.05;
+          const dots = 175;
+          for (let d = 0; d < dots; d++) {
+            const u = Math.pow(rand(), 0.75);
+            const v = (rand() - 0.5) * 2.0;
+            const lance = Math.sin(u * Math.PI) * (1.0 - 0.35 * u);
+            const w = v * lance * 0.32;
+
+            // Kali: slender closed vertical star bud
+            const kR = 0.04 + Math.sin(u * Math.PI) * 0.24;
+            const kY = headY + u * 1.45;
+            const kx = stemTopX + Math.cos(angle) * kR - Math.sin(angle) * w * 0.3;
+            const kz = Math.sin(angle) * kR + Math.cos(angle) * w * 0.3;
+
+            // Bloom: wide arching trumpet star
+            const arch = 0.45 + u * 1.2;
+            const bR = 0.06 + u * len * Math.sin(Math.min(1.55, arch));
+            const bY = headY + u * len * Math.cos(Math.min(1.55, arch)) * 0.75;
+            const bx = stemTopX + Math.cos(angle) * bR - Math.sin(angle) * w;
+            const bz = Math.sin(angle) * bR + Math.cos(angle) * w;
+
+            pushPoint(
+              null, ptKali, ptBloom, ptMeta,
+              kx, kY, kz, bx, bY, bz,
+              1.6 + rand() * 1.9, 0.72 + u * 0.28, 0.08 + u * 0.2, 0.22 + u * 0.7, Math.abs(v) < 0.14 ? 1.0 : 0.0
+            );
+          }
+          // Protruding stamen tipped with bright pollen dot
+          const sR = 0.92;
+          const sY = headY + 1.02;
+          lineKali.push(stemTopX, headY, 0, stemTopX + Math.cos(angle) * 0.08, headY + 0.95, Math.sin(angle) * 0.08);
+          lineBloom.push(stemTopX, headY, 0, stemTopX + Math.cos(angle) * sR, sY, Math.sin(angle) * sR);
+          lineHeights.push(0.7, 0.95);
+          linePhases.push(0.55, 0.55);
+          pushPoint(
+            null, ptKali, ptBloom, ptMeta,
+            stemTopX + Math.cos(angle) * 0.08, headY + 0.95, Math.sin(angle) * 0.08,
+            stemTopX + Math.cos(angle) * sR, sY, Math.sin(angle) * sR,
+            3.2, 0.95, 0.6, 0.98, 1.0
+          );
+        }
+      } else {
+        // Astilbe Plume: tight vertical seed spike opening into airy feathered panicle
+        const branchCount = 34;
+        const reach = 1.05 + rand() * 0.45;
+        for (let b = 0; b < branchCount; b++) {
+          const hNorm = 0.26 + Math.pow(rand(), 0.88) * 0.72;
+          const yStart = hNorm * totalH;
+          const angle = rand() * Math.PI * 2;
+          const envelope = Math.sin(Math.pow(1.0 - (hNorm - 0.22), 0.78) * Math.PI * 0.9);
+          const len = (0.35 + rand() * 0.75) * (0.4 + envelope * 1.15) * reach * (totalH / 5.0);
+          const lift = (rand() - 0.1) * 0.65;
+
+          const phase = (1.0 - hNorm) * 0.5;
+          const kEndX = Math.cos(angle) * len * 0.16;
+          const kEndY = yStart + 0.22 + rand() * 0.15;
+          const kEndZ = Math.sin(angle) * len * 0.16;
+
+          const bEndX = Math.cos(angle) * len;
+          const bEndY = yStart + lift;
+          const bEndZ = Math.sin(angle) * len;
+
+          lineKali.push(0, yStart, 0, kEndX, kEndY, kEndZ);
+          lineBloom.push(0, yStart, 0, bEndX, bEndY, bEndZ);
+          lineHeights.push(hNorm, Math.min(1.0, hNorm + 0.06));
+          linePhases.push(phase, phase);
+
+          const dots = 42;
+          for (let d = 0; d < dots; d++) {
+            const t = rand();
+            const spread = 0.12 + rand() * 0.22;
+            pushPoint(
+              null, ptKali, ptBloom, ptMeta,
+              kEndX * t + gaussianRand(rand) * spread * 0.22,
+              yStart + (kEndY - yStart) * t + gaussianRand(rand) * spread * 0.25,
+              kEndZ * t + gaussianRand(rand) * spread * 0.22,
+              bEndX * t + gaussianRand(rand) * spread,
+              yStart + (bEndY - yStart) * t + gaussianRand(rand) * spread * 0.85,
+              bEndZ * t + gaussianRand(rand) * spread,
+              1.4 + Math.pow(rand(), 1.8) * 2.2,
+              hNorm, phase, rand() * 0.88 + 0.08, t > 0.9 ? 1.0 : 0.0
+            );
+          }
+        }
+      }
+
+      const lineGeo = new THREE.BufferGeometry();
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(lineKali, 3));
+      lineGeo.setAttribute('aBloomPos', new THREE.Float32BufferAttribute(lineBloom, 3));
+      lineGeo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(lineHeights, 1));
+      lineGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(linePhases, 1));
+      const lineMat = new THREE.ShaderMaterial({
+        vertexShader: lineVertexShader,
+        fragmentShader: lineFragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uBloom: { value: 0 },
+          uSwayScale: { value: prefersReducedMotion ? 0.2 : 1.0 },
+          uHover: { value: 0 },
+          uColorMid: { value: new THREE.Color(meta.palette.mid) }
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      group.add(new THREE.LineSegments(lineGeo, lineMat));
+
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.Float32BufferAttribute(ptKali, 3));
+      pGeo.setAttribute('aBloomPos', new THREE.Float32BufferAttribute(ptBloom, 3));
+      pGeo.setAttribute('aSize', new THREE.Float32BufferAttribute(ptMeta.sizes, 1));
+      pGeo.setAttribute('aHeightNorm', new THREE.Float32BufferAttribute(ptMeta.heights, 1));
+      pGeo.setAttribute('aPhase', new THREE.Float32BufferAttribute(ptMeta.phases, 1));
+      pGeo.setAttribute('aColorMix', new THREE.Float32BufferAttribute(ptMeta.colorMixes, 1));
+      pGeo.setAttribute('aIsBud', new THREE.Float32BufferAttribute(ptMeta.isBuds, 1));
+
+      const pMat = new THREE.ShaderMaterial({
+        vertexShader: flowerVertexShader,
+        fragmentShader: flowerFragmentShader,
+        uniforms: {
+          uTime: { value: 0 },
+          uBloom: { value: 0 },
+          uHover: { value: 0 },
+          uPixelRatio: { value: Math.min(window.devicePixelRatio, 2) },
+          uSwayScale: { value: prefersReducedMotion ? 0.2 : 1.0 },
+          uColorOuter: { value: new THREE.Color(meta.palette.outer) },
+          uColorMid: { value: new THREE.Color(meta.palette.mid) },
+          uColorHigh: { value: new THREE.Color(meta.palette.high) }
+        },
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      group.add(new THREE.Points(pGeo, pMat));
+
+      // Celestial star halo orbiting around this flower (visible only when zoomed out)
+      const halo = createStarHalo(totalH, meta.seed);
+      group.add(halo.pts);
+
+      // Generous invisible hitbox cylinder for effortless raycast clicking
+      const hitGeo = new THREE.CylinderGeometry(1.55 * (totalH / 5.0), 1.2 * (totalH / 5.0), totalH * 0.92, 10);
+      const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+      const hitbox = new THREE.Mesh(hitGeo, hitMat);
+      hitbox.position.y = totalH * 0.52;
+      hitbox.userData = { flowerId: meta.id };
+      group.add(hitbox);
+
+      // Gentle individual self-rotation speed
+      group.rotation.y = rand() * Math.PI * 2;
+      scene.add(group);
+
+      return {
+        ...meta,
+        group,
+        hitbox,
+        pMat,
+        lineMat,
+        haloPts: halo.pts,
+        haloMat: halo.mat,
+        rotSpeed: (0.09 + rand() * 0.14) * (rand() > 0.5 ? 1 : -1),
+        hoverTarget: 0,
+        hoverVal: 0,
+        bloomVal: 0,
+        bloomTarget: 0,
+        haloOpacity: 0,
+        haloTarget: 0
+      };
+    }
+
+    // ------------------------------------------------------------------
+    // 5. POPULATE EXPANSIVE 140m × 140m GARDEN (46 Flowers + Ground Glow)
+    // ------------------------------------------------------------------
+    const gardenRand = mulberry32(20261217);
+    const flowers = [];
+    const hitboxes = [];
+    const positionsUsed = [];
+
+    // Serene entrance corridor so spawn view frames a glowing pathway immediately
+    const corridorSeeds = [
+      { x: -5.2, z: 16 }, { x: 5.4, z: 14 },
+      { x: -6.8, z: 6 },  { x: 6.2, z: 4 },
+      { x: -4.8, z: -5 }, { x: 5.1, z: -7 }
+    ];
+
+    function placeIsClear(x, z, minDist = 6.8) {
+      for (const p of positionsUsed) {
+        if (Math.hypot(x - p.x, z - p.z) < minDist) return false;
+      }
+      return true;
+    }
+
+    const TOTAL_FLOWERS = 46;
+    for (let i = 0; i < TOTAL_FLOWERS; i++) {
+      let x = 0, z = 0;
+      if (i < corridorSeeds.length) {
+        x = corridorSeeds[i].x;
+        z = corridorSeeds[i].z;
+      } else {
+        for (let attempt = 0; attempt < 60; attempt++) {
+          const angle = gardenRand() * Math.PI * 2;
+          const dist = 10 + Math.sqrt(gardenRand()) * 54;
+          const cx = Math.cos(angle) * dist;
+          const cz = Math.sin(angle) * dist;
+          if (placeIsClear(cx, cz, 7.2)) {
+            x = cx; z = cz;
+            break;
+          }
+        }
+      }
+      positionsUsed.push({ x, z });
+
+      const palette = PALETTES[i % PALETTES.length];
+      const meta = {
+        id: `flora-${i + 1}`,
+        name: `${palette.label} #${i + 1}`,
+        seed: Math.floor(gardenRand() * 999999) + 100,
+        x, z,
+        height: 3.3 + gardenRand() * 3.4,
+        palette
+      };
+      const f = createFlower(meta);
+      flowers.push(f);
+      hitboxes.push(f.hitbox);
+    }
+
+    // Winding ground dewdrop / firefly pathway particles
+    {
+      const gCount = 1100;
+      const gPos = new Float32Array(gCount * 3);
+      for (let i = 0; i < gCount; i++) {
+        if (i < 340) {
+          // Winding central walkway dewdrops
+          const z = 28 - (i / 340) * 86;
+          const curveX = Math.sin(z * 0.08) * 3.5 + (gardenRand() - 0.5) * 4.5;
+          gPos[i * 3] = curveX;
+          gPos[i * 3 + 1] = 0.06 + gardenRand() * 0.4;
+          gPos[i * 3 + 2] = z;
+        } else {
+          const a = gardenRand() * Math.PI * 2;
+          const r = 4 + Math.sqrt(gardenRand()) * 66;
+          gPos[i * 3] = Math.cos(a) * r;
+          gPos[i * 3 + 1] = 0.05 + gardenRand() * 0.9;
+          gPos[i * 3 + 2] = Math.sin(a) * r;
+        }
+      }
+      const gGeo = new THREE.BufferGeometry();
+      gGeo.setAttribute('position', new THREE.BufferAttribute(gPos, 3));
+      const gMat = new THREE.PointsMaterial({
+        color: 0xa78bfa,
+        size: 0.14,
+        transparent: true,
+        opacity: 0.34,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      });
+      scene.add(new THREE.Points(gGeo, gMat));
+    }
+
+    // Ambient distant floating pollen / spores
+    const sporeCount = 650;
+    const sporeGeo = new THREE.BufferGeometry();
+    const sporePos = new Float32Array(sporeCount * 3);
+    for (let i = 0; i < sporeCount; i++) {
+      sporePos[i * 3] = (gardenRand() - 0.5) * 130;
+      sporePos[i * 3 + 1] = 1.2 + gardenRand() * 11.0;
+      sporePos[i * 3 + 2] = (gardenRand() - 0.5) * 130;
+    }
+    sporeGeo.setAttribute('position', new THREE.BufferAttribute(sporePos, 3));
+    const sporeMat = new THREE.PointsMaterial({
+      color: 0xc4b5fd,
+      size: 0.12,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending
+    });
+    const spores = new THREE.Points(sporeGeo, sporeMat);
+    scene.add(spores);
+
+    // ------------------------------------------------------------------
+    // 6. FIRST-PERSON WALKING, LOOK DRAG & CLICK-TO-ZOOM-OUT CAMERA
+    // ------------------------------------------------------------------
+    let yaw = 0;
+    let pitch = 0.05;
+    let walkPos = new THREE.Vector3(0, EYE_HEIGHT, 24);
+    let walkVel = new THREE.Vector3();
+    const keys = { forward: false, backward: false, left: false, right: false };
+
+    let isDragging = false;
+    let dragMoved = false;
+    let lastPointerX = 0;
+    let lastPointerY = 0;
+
+    // Inspection / Zoom-Out state
+    let selectedFlower = null;
+    let hoveredFlower = null;
+    let camTransition = null; // { startPos, endPos, startLook, endLook, t, dur, onDone }
+    let savedWalkSnapshot = null;
+
+    // 360° Orbit state around the currently inspected flower
+    let orbitAzimuth = 0;
+    let orbitPolar = Math.PI * 0.44;
+    let orbitDist = 10;
+
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+    const forwardVec = new THREE.Vector3();
+    const rightVec = new THREE.Vector3();
+    const lookDir = new THREE.Vector3();
+
+    function applyWalkCamera() {
+      const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(pitch, yaw, 0, 'YXZ'));
+      camera.quaternion.copy(q);
+    }
+
+    function updateOrbitCamera(flower) {
+      const center = new THREE.Vector3(flower.x, flower.height * 0.5, flower.z);
+      const x = center.x + orbitDist * Math.sin(orbitPolar) * Math.sin(orbitAzimuth);
+      const y = center.y + orbitDist * Math.cos(orbitPolar);
+      const z = center.z + orbitDist * Math.sin(orbitPolar) * Math.cos(orbitAzimuth);
+      camera.position.set(x, Math.max(0.55, y), z);
+      camera.lookAt(center);
+    }
+
+    function easeInOutCubic(t) {
+      return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    }
+
+    function selectFlowerForInspect(flower) {
+      if (selectedFlower && selectedFlower !== flower) {
+        selectedFlower.bloomTarget = 0;
+        selectedFlower.haloTarget = 0;
+      }
+      if (!selectedFlower) {
+        savedWalkSnapshot = { pos: walkPos.clone(), yaw, pitch };
+      }
+      selectedFlower = flower;
+      flower.bloomVal = 0;
+      flower.bloomTarget = 1;
+      flower.haloTarget = 1;
+
+      // Compute dramatic zoom-out showcase position and initialize 360° orbit angles
+      const center = new THREE.Vector3(flower.x, flower.height * 0.5, flower.z);
+      const dirFromCenter = new THREE.Vector3().subVectors(camera.position, center);
+      dirFromCenter.y = 0;
+      if (dirFromCenter.lengthSq() < 0.01) dirFromCenter.set(0, 0, 1);
+      dirFromCenter.normalize();
+
+      orbitDist = Math.max(8.5, flower.height * 1.95);
+      orbitAzimuth = Math.atan2(dirFromCenter.x, dirFromCenter.z);
+      orbitPolar = Math.PI * 0.44;
+
+      const endPos = new THREE.Vector3(
+        center.x + orbitDist * Math.sin(orbitPolar) * Math.sin(orbitAzimuth),
+        Math.max(0.55, center.y + orbitDist * Math.cos(orbitPolar)),
+        center.z + orbitDist * Math.sin(orbitPolar) * Math.cos(orbitAzimuth)
+      );
+
+      const startLook = camera.position.clone().add(new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion).multiplyScalar(8));
+      camTransition = {
+        startPos: camera.position.clone(),
+        endPos,
+        startLook,
+        endLook: center,
+        t: 0,
+        dur: 0.95,
+        onDone: null
+      };
+
+      playBloomChime();
+      openRatingCard(flower);
+    }
+
+    function returnToWalk() {
+      if (!selectedFlower) return;
+      selectedFlower.bloomTarget = 0;
+      selectedFlower.haloTarget = 0;
+      closeRatingCard();
+      const targetPos = savedWalkSnapshot ? savedWalkSnapshot.pos.clone() : walkPos.clone();
+      const endQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(savedWalkSnapshot?.pitch ?? 0.05, savedWalkSnapshot?.yaw ?? 0, 0, 'YXZ')
+      );
+      const endLook = targetPos.clone().add(new THREE.Vector3(0, 0, -1).applyQuaternion(endQ).multiplyScalar(10));
+      const startLook = new THREE.Vector3(selectedFlower.x, selectedFlower.height * 0.5, selectedFlower.z);
+
+      camTransition = {
+        startPos: camera.position.clone(),
+        endPos: targetPos,
+        startLook,
+        endLook,
+        t: 0,
+        dur: 0.8,
+        onDone: () => {
+          walkPos.copy(targetPos);
+          if (savedWalkSnapshot) {
+            yaw = savedWalkSnapshot.yaw;
+            pitch = savedWalkSnapshot.pitch;
+          }
+          selectedFlower = null;
+        }
+      };
+    }
+
+    // Keyboard controls
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement?.tagName === 'INPUT') {
+        if (e.key === 'Escape') {
+          document.activeElement.blur();
+          returnToWalk();
+        }
+        return;
+      }
+      if (e.key === 'Escape') returnToWalk();
+      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') keys.forward = true;
+      if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') keys.backward = true;
+      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') keys.left = true;
+      if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') keys.right = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') keys.forward = false;
+      if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') keys.backward = false;
+      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') keys.left = false;
+      if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') keys.right = false;
+    });
+
+    // Touch pad buttons
+    document.querySelectorAll('.touch-dir').forEach((btn) => {
+      const dir = btn.dataset.dir;
+      const start = (e) => { e.preventDefault(); keys[dir] = true; };
+      const end = (e) => { e.preventDefault(); keys[dir] = false; };
+      btn.addEventListener('touchstart', start, { passive: false });
+      btn.addEventListener('touchend', end, { passive: false });
+      btn.addEventListener('touchcancel', end, { passive: false });
+    });
+
+    // Pointer drag to look + click raycast
+    function updateNDC(clientX, clientY) {
+      pointerNDC.x = (clientX / window.innerWidth) * 2 - 1;
+      pointerNDC.y = -(clientY / window.innerHeight) * 2 + 1;
+    }
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      isDragging = true;
+      dragMoved = false;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
+      container.classList.add('dragging');
+    });
+
+    window.addEventListener('pointermove', (e) => {
+      updateNDC(e.clientX, e.clientY);
+      if (isDragging) {
+        const dx = e.clientX - lastPointerX;
+        const dy = e.clientY - lastPointerY;
+        if (Math.hypot(dx, dy) > 4) dragMoved = true;
+        if (!selectedFlower && !camTransition) {
+          yaw -= dx * 0.0036;
+          pitch = THREE.MathUtils.clamp(pitch - dy * 0.0028, -0.52, 0.62);
+        } else if (selectedFlower && !camTransition) {
+          // Smooth 360° orbit around the blooming flower
+          orbitAzimuth -= dx * 0.0065;
+          orbitPolar = THREE.MathUtils.clamp(orbitPolar - dy * 0.0055, 0.2, Math.PI * 0.56);
+        }
+        lastPointerX = e.clientX;
+        lastPointerY = e.clientY;
+      } else {
+        // Subtle hover highlight when moving over a flower
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(hitboxes, false);
+        const nextHover = hits.length > 0 ? flowers.find((f) => f.id === hits[0].object.userData.flowerId) : null;
+        if (nextHover !== hoveredFlower) {
+          if (hoveredFlower) hoveredFlower.hoverTarget = 0;
+          hoveredFlower = nextHover;
+          if (hoveredFlower) hoveredFlower.hoverTarget = 1;
+          container.classList.toggle('hovering-flower', Boolean(hoveredFlower));
+        }
+      }
+    });
+
+    // Subtle wheel zoom while inspecting
+    renderer.domElement.addEventListener('wheel', (e) => {
+      if (selectedFlower && !camTransition) {
+        orbitDist = THREE.MathUtils.clamp(orbitDist + e.deltaY * 0.008, 4.8, 18.0);
+      }
+    }, { passive: true });
+
+    // ------------------------------------------------------------------
+    // 6.5 LIGHT AMBIENT MUSIC SYNTH (Web Audio API, no external files)
+    // ------------------------------------------------------------------
+    let audioCtx = null;
+    let musicGain = null;
+    let musicOn = true;
+    let chimeTimer = null;
+    const btnMusic = document.getElementById('btn-music');
+    const musicIcon = document.getElementById('music-icon');
+    const musicLabel = document.getElementById('music-label');
+
+    // Soft pentatonic frequencies (Dmaj9 / celestial nocturnal mood)
+    const CHIME_NOTES = [293.66, 369.99, 440.0, 554.37, 659.25, 739.99, 880.0];
+
+    function initAmbientAudio() {
+      if (audioCtx) return;
+      const AudioContext = window.AudioContext || window.webkitAudioContext;
+      audioCtx = new AudioContext();
+      musicGain = audioCtx.createGain();
+      musicGain.gain.value = 0.0;
+      musicGain.connect(audioCtx.destination);
+
+      // Warm low-pass filter so pad feels dreamy and distant
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 520;
+      filter.Q.value = 0.8;
+      filter.connect(musicGain);
+
+      // Three gentle drone oscillators forming a soft suspended chord
+      const padFreqs = [146.83, 220.0, 293.66]; // D3, A3, D4
+      padFreqs.forEach((freq, idx) => {
+        const osc = audioCtx.createOscillator();
+        const oscGain = audioCtx.createGain();
+        osc.type = idx === 0 ? 'sine' : 'triangle';
+        osc.frequency.value = freq;
+        osc.detune.value = (idx - 1) * 5;
+        oscGain.gain.value = idx === 0 ? 0.14 : 0.055;
+        osc.connect(oscGain);
+        oscGain.connect(filter);
+        osc.start();
+      });
+    }
+
+    function playChimeNote(freq, volume = 0.05, duration = 3.2) {
+      if (!audioCtx || !musicOn) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(volume, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(g);
+      g.connect(musicGain);
+      osc.start(now);
+      osc.stop(now + duration + 0.1);
+    }
+
+    function playBloomChime() {
+      if (!musicOn || !audioCtx) return;
+      [440.0, 554.37, 659.25].forEach((f, i) => {
+        setTimeout(() => playChimeNote(f, 0.045, 2.8), i * 160);
+      });
+    }
+
+    function scheduleNextChime() {
+      clearTimeout(chimeTimer);
+      if (!musicOn) return;
+      const delay = 2200 + Math.random() * 2800;
+      chimeTimer = setTimeout(() => {
+        const note = CHIME_NOTES[Math.floor(Math.random() * CHIME_NOTES.length)];
+        playChimeNote(note, 0.032 + Math.random() * 0.018, 3.6);
+        scheduleNextChime();
+      }, delay);
+    }
+
+    btnMusic.addEventListener('click', (e) => {
+      e.stopPropagation();
+      initAmbientAudio();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      musicOn = !musicOn;
+      const now = audioCtx.currentTime;
+      musicGain.gain.cancelScheduledValues(now);
+      musicGain.gain.setTargetAtTime(musicOn ? 0.45 : 0.0, now, 0.55);
+
+      btnMusic.setAttribute('aria-pressed', String(musicOn));
+      musicIcon.classList.toggle('bg-purple-400', musicOn);
+      musicIcon.classList.toggle('shadow-[0_0_8px_rgba(192,132,252,0.9)]', musicOn);
+      musicIcon.classList.toggle('bg-zinc-500', !musicOn);
+      musicLabel.textContent = musicOn ? 'Music On' : 'Music';
+
+      if (musicOn) {
+        scheduleNextChime();
+      } else {
+        clearTimeout(chimeTimer);
+      }
+    });
+
+    function tryAutoStartMusic() {
+      if (!musicOn) return;
+      initAmbientAudio();
+      if (audioCtx.state === 'suspended') {
+        audioCtx.resume().catch(() => {});
+      }
+      const now = audioCtx.currentTime;
+      musicGain.gain.cancelScheduledValues(now);
+      musicGain.gain.setTargetAtTime(0.45, now, 0.55);
+      scheduleNextChime();
+    }
+
+    // Attempt immediate start; fall back to first user interaction if browser blocks autoplay
+    tryAutoStartMusic();
+    const unlockAudioOnce = () => {
+      if (musicOn && (!audioCtx || audioCtx.state === 'suspended')) {
+        tryAutoStartMusic();
+      }
+      window.removeEventListener('pointerdown', unlockAudioOnce);
+      window.removeEventListener('keydown', unlockAudioOnce);
+    };
+    window.addEventListener('pointerdown', unlockAudioOnce);
+    window.addEventListener('keydown', unlockAudioOnce);
+
+    window.addEventListener('pointerup', (e) => {
+      container.classList.remove('dragging');
+      if (!isDragging) return;
+      isDragging = false;
+      if (!dragMoved && e.target === renderer.domElement) {
+        updateNDC(e.clientX, e.clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(hitboxes, false);
+        if (hits.length > 0) {
+          const hitFlower = flowers.find((f) => f.id === hits[0].object.userData.flowerId);
+          if (hitFlower) selectFlowerForInspect(hitFlower);
+        } else if (selectedFlower) {
+          returnToWalk();
+        }
+      }
+    });
+
+    // ------------------------------------------------------------------
+    // 7. FLOATING FLOWER INFO CARD UI
+    // ------------------------------------------------------------------
+    const ratingCard = document.getElementById('rating-card');
+    const cardTitle = document.getElementById('card-title');
+    const cardSubtitle = document.getElementById('card-subtitle');
+    const cardPaletteDot = document.getElementById('card-palette-dot');
+
+    function openRatingCard(flower) {
+      cardTitle.textContent = flower.name;
+      cardSubtitle.textContent = `${flower.palette.hindi} · Drag to orbit 360°`;
+      cardPaletteDot.style.backgroundColor = flower.palette.dot;
+      cardPaletteDot.style.color = flower.palette.dot;
+
+      ratingCard.classList.remove('pointer-events-none', 'opacity-0', 'translate-y-6');
+      ratingCard.classList.add('opacity-100', 'translate-y-0');
+    }
+
+    function closeRatingCard() {
+      ratingCard.classList.add('pointer-events-none', 'opacity-0', 'translate-y-6');
+      ratingCard.classList.remove('opacity-100', 'translate-y-0');
+    }
+
+    document.getElementById('btn-replay-bloom').addEventListener('click', () => {
+      if (!selectedFlower) return;
+      selectedFlower.bloomVal = 0;
+      selectedFlower.bloomTarget = 1;
+      showToast('Replaying kali → bloom');
+    });
+
+    document.getElementById('btn-back-walk').addEventListener('click', returnToWalk);
+
+    // ------------------------------------------------------------------
+    // 8. ANIMATION LOOP (60 FPS)
+    // ------------------------------------------------------------------
+    let lastTime = performance.now();
+    let elapsed = 0;
+    let bobPhase = 0;
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+      elapsed += dt;
+
+      // Update every self-rotating flower (kali while walking, full bloom only when zoomed out)
+      for (let i = 0; i < flowers.length; i++) {
+        const f = flowers[i];
+        f.group.rotation.y += f.rotSpeed * dt;
+        f.hoverVal += (f.hoverTarget - f.hoverVal) * Math.min(1, dt * 8);
+
+        // Slow poetic bloom opening (~5.2s) and smooth closing (~1.6s)
+        if (f.bloomTarget > f.bloomVal) {
+          f.bloomVal = Math.min(f.bloomTarget, f.bloomVal + dt * 0.19);
+        } else if (f.bloomTarget < f.bloomVal) {
+          f.bloomVal = Math.max(f.bloomTarget, f.bloomVal - dt * 0.65);
+        }
+
+        // Surrounding celestial star halo fades in only while inspecting
+        f.haloOpacity += (f.haloTarget - f.haloOpacity) * Math.min(1, dt * 2.2);
+        f.haloPts.visible = f.haloOpacity > 0.01;
+        f.haloPts.rotation.y = elapsed * 0.18;
+        f.haloMat.uniforms.uTime.value = elapsed;
+        f.haloMat.uniforms.uOpacity.value = f.haloOpacity;
+
+        f.pMat.uniforms.uTime.value = elapsed;
+        f.pMat.uniforms.uBloom.value = f.bloomVal;
+        f.pMat.uniforms.uHover.value = f.hoverVal;
+        f.lineMat.uniforms.uTime.value = elapsed;
+        f.lineMat.uniforms.uBloom.value = f.bloomVal;
+        f.lineMat.uniforms.uHover.value = f.hoverVal;
+      }
+
+      // Gentle ambient spore drift
+      spores.rotation.y = elapsed * 0.01;
+
+      if (camTransition) {
+        camTransition.t += dt / camTransition.dur;
+        const e = easeInOutCubic(Math.min(1, camTransition.t));
+        camera.position.lerpVectors(camTransition.startPos, camTransition.endPos, e);
+        const look = new THREE.Vector3().lerpVectors(camTransition.startLook, camTransition.endLook, e);
+        camera.lookAt(look);
+        if (camTransition.t >= 1) {
+          const done = camTransition.onDone;
+          camTransition = null;
+          if (done) done();
+        }
+      } else if (selectedFlower) {
+        // 360° orbit camera around the selected self-rotating flower
+        updateOrbitCamera(selectedFlower);
+      } else {
+        // Literal First-Person Walking with momentum damping
+        const moveZ = (keys.forward ? 1 : 0) - (keys.backward ? 1 : 0);
+        const moveX = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+        const speed = 7.4;
+
+        forwardVec.set(0, 0, -1).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        rightVec.set(1, 0, 0).applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+
+        const targetVel = new THREE.Vector3()
+          .addScaledVector(forwardVec, moveZ * speed)
+          .addScaledVector(rightVec, moveX * speed);
+        walkVel.lerp(targetVel, Math.min(1, dt * 7.5));
+        walkPos.addScaledVector(walkVel, dt);
+
+        // Soft invisible circular garden boundary
+        const dist = Math.hypot(walkPos.x, walkPos.z);
+        if (dist > GARDEN_RADIUS) {
+          const scale = GARDEN_RADIUS / dist;
+          walkPos.x *= scale;
+          walkPos.z *= scale;
+        }
+
+        const speedMag = walkVel.length();
+        const bobAmp = prefersReducedMotion ? 0 : Math.min(1, speedMag / 6.0) * 0.055;
+        if (speedMag > 0.2) bobPhase += dt * 7.2;
+        camera.position.set(walkPos.x, EYE_HEIGHT + Math.sin(bobPhase) * bobAmp, walkPos.z);
+        applyWalkCamera();
+      }
+
+      composer.render();
+    }
+
+    requestAnimationFrame(animate);
+
+    window.addEventListener('resize', () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      composer.setSize(w, h);
+      for (const f of flowers) {
+        f.pMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, 2);
+        f.haloMat.uniforms.uPixelRatio.value = Math.min(window.devicePixelRatio, 2);
+      }
+    });
+  </script>
+</body>
+</html>
