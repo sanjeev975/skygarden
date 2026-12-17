@@ -136,7 +136,7 @@
     import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
     import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js';
     import { getAuth, signInAnonymously, signInWithCustomToken } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js';
-    import { getFirestore, doc, setDoc, updateDoc, increment, onSnapshot, collection } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
+    import { getFirestore, doc, setDoc, deleteDoc, updateDoc, increment, onSnapshot, collection, serverTimestamp } from 'https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js';
 
     // ------------------------------------------------------------------
     // 1. DETERMINISTIC PRNG & BOTANICAL PALETTES (Tamed, Rich Glow)
@@ -1263,21 +1263,33 @@
           if (!authUser) return;
           setDoc(presenceDoc, {
             visitorNo: myVisitorNumber,
-            lastSeen: Date.now()
+            lastSeen: serverTimestamp()
           }, { merge: true }).catch(() => {});
         };
 
-        // Keep presence fresh across devices every 10s
+        // Immediately announce presence and keep it fresh every 10s
         sendHeartbeat();
         setInterval(sendHeartbeat, 10000);
 
+        // Remove presence immediately when leaving or closing the tab
+        const removePresence = () => {
+          deleteDoc(presenceDoc).catch(() => {});
+        };
+        window.addEventListener('pagehide', removePresence);
+        window.addEventListener('beforeunload', removePresence);
+
         // Listen to all active visitors across devices & networks
+        // Using server timestamps prevents device clock differences from hiding visitors
         onSnapshot(presenceCol, (snap) => {
           const now = Date.now();
           let activeCount = 0;
           snap.forEach((docSnap) => {
             const data = docSnap.data();
-            if (data && typeof data.lastSeen === 'number' && now - data.lastSeen < 35000) {
+            if (!data) return;
+            // Include docs whose server timestamp is pending (just written) or within last 2 minutes
+            if (!data.lastSeen || typeof data.lastSeen.toMillis !== 'function') {
+              activeCount++;
+            } else if (now - data.lastSeen.toMillis() < 120000) {
               activeCount++;
             }
           });
